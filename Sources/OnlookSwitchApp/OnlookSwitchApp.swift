@@ -9,7 +9,7 @@ struct OnlookSwitchApp: App {
             SwitcherView()
         }
         .windowResizability(.contentMinSize)
-        .defaultSize(width: 460, height: 470)
+        .defaultSize(width: 570, height: 610)
     }
 }
 
@@ -34,16 +34,16 @@ private struct SwitcherView: View {
                     .accessibilityHidden(true)
                 VStack(alignment: .leading, spacing: 3) {
                     Text("Onlook 账号切换").font(.title2.weight(.semibold))
-                    Text("选择一个已绑定账号的 Cockpit Codex 实例。")
+                    Text("选择 Cockpit 实例。额度来自本机缓存。")
                         .font(.callout)
                         .foregroundStyle(.secondary)
                 }
                 Spacer()
-                Button(action: refresh) {
-                    Label("刷新实例", systemImage: "arrow.clockwise")
+                Button(action: { refresh(clearMessage: true) }) {
+                    Label("刷新实例与额度", systemImage: "arrow.clockwise")
                         .labelStyle(.iconOnly)
                 }
-                .help("刷新 Cockpit 实例")
+                .help("重新读取 Cockpit 的实例和额度缓存")
                 .disabled(busy)
             }
 
@@ -54,19 +54,8 @@ private struct SwitcherView: View {
             } else {
                 List(selection: $selection) {
                     ForEach(profiles) { profile in
-                        HStack {
-                            VStack(alignment: .leading, spacing: 4) {
-                                Text(profile.name)
-                                if let reason = profile.unavailableReason {
-                                    Text(reason).font(.caption).foregroundStyle(.secondary)
-                                }
-                            }
-                            Spacer()
-                            if lastLaunchedProfileID == profile.id {
-                                Text("上次启动").font(.caption).foregroundStyle(.secondary)
-                            }
-                        }
-                        .padding(.vertical, 5)
+                        ProfileRow(profile: profile, lastLaunched: lastLaunchedProfileID == profile.id)
+                            .padding(.vertical, 7)
                         .tag(profile.id)
                     }
                 }
@@ -101,13 +90,17 @@ private struct SwitcherView: View {
             }
         }
         .padding(22)
-        .frame(minWidth: 430, minHeight: 420)
-        .onAppear(perform: refresh)
+        .frame(minWidth: 500, minHeight: 460)
+        .onAppear { refresh() }
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+            refresh()
+        }
     }
 
-    private func refresh() {
+    private func refresh(clearMessage: Bool = false) {
+        guard !busy else { return }
         error = nil
-        completion = nil
+        if clearMessage { completion = nil }
         do {
             profiles = try catalog.load()
             if !profiles.contains(where: { $0.id == selection }) { selection = nil }
@@ -139,5 +132,93 @@ private struct SwitcherView: View {
                 self.error = error.localizedDescription
             }
         }
+    }
+}
+
+
+private struct ProfileRow: View {
+    let profile: CodexProfile
+    let lastLaunched: Bool
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 7) {
+            HStack(spacing: 8) {
+                Text(profile.name).font(.body.weight(.semibold))
+                if let plan = profile.planType, !plan.isEmpty {
+                    Text(plan.uppercased())
+                        .font(.caption2.weight(.semibold))
+                        .foregroundStyle(.primary)
+                        .padding(.horizontal, 6)
+                        .padding(.vertical, 2)
+                        .background(.quaternary, in: Capsule())
+                }
+                Spacer(minLength: 4)
+                if lastLaunched {
+                    Text("上次启动").font(.caption).foregroundStyle(.secondary)
+                }
+            }
+
+            if let email = profile.accountEmail {
+                Text(email)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+            }
+
+            if let quota = profile.quota {
+                HStack(spacing: 18) {
+                    if let short = quota.shortRemaining {
+                        QuotaMeter(title: "短周期", remaining: short)
+                    }
+                    if let long = quota.longRemaining {
+                        QuotaMeter(title: "长周期", remaining: long)
+                    }
+                    Spacer(minLength: 0)
+                    Text(quota.observedAt, format: .dateTime.month().day().hour().minute())
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                        .help("Cockpit 记录额度的时间")
+                        .accessibilityLabel("额度缓存时间")
+                        .accessibilityValue(Text(quota.observedAt, format: .dateTime.month().day().hour().minute()))
+                }
+            } else {
+                Text("暂无额度缓存").font(.caption).foregroundStyle(.secondary)
+            }
+
+            if let reason = profile.unavailableReason {
+                Text(reason).font(.caption).foregroundStyle(.secondary)
+            }
+        }
+    }
+}
+
+private struct QuotaMeter: View {
+    let title: String
+    let remaining: Int
+
+    private var tint: Color {
+        switch remaining {
+        case 0...20: .red
+        case 21...60: .orange
+        default: .green
+        }
+    }
+
+    var body: some View {
+        HStack(spacing: 5) {
+            Text(title).foregroundStyle(.secondary)
+            ProgressView(value: Double(remaining), total: 100)
+                .progressViewStyle(.linear)
+                .tint(tint)
+                .frame(width: 38)
+                .accessibilityHidden(true)
+            Text("\(remaining)%")
+                .monospacedDigit()
+        }
+        .font(.caption)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(title)
+        .accessibilityValue("剩余 \(remaining)%")
     }
 }

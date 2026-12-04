@@ -98,7 +98,7 @@ public struct OnlookRestart {
 
     private func validate(_ profile: CodexProfile) throws {
         guard let latest = try profiles().first(where: { $0.id == profile.id }),
-              latest.home == profile.home else { throw SwitchError.profileChanged }
+              latest.home == profile.home, latest.accountID == profile.accountID else { throw SwitchError.profileChanged }
         if let reason = latest.unavailableReason { throw SwitchError.profileUnavailable(reason) }
     }
 }

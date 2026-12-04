@@ -1,5 +1,6 @@
 import Foundation
 import OnlookSwitchCore
+import SQLite3
 
 @MainActor
 private func expectError(_ expected: SwitchError, _ operation: () async throws -> Int32) async {
@@ -19,6 +20,14 @@ private func expect(_ condition: @autoclosure () -> Bool, file: StaticString = #
 struct CheckRunner {
     @MainActor
     static func main() async throws {
+        if CommandLine.arguments.dropFirst().first == "--inventory" {
+            let profiles = try InstanceCatalog().load()
+            print("Instances: \(profiles.count), selectable: \(profiles.filter { $0.unavailableReason == nil }.count), with quota: \(profiles.filter { $0.quota != nil }.count), with plan: \(profiles.filter { $0.planType != nil }.count)")
+            for reason in Set(profiles.compactMap(\.unavailableReason)).sorted() {
+                print("Unavailable: \(profiles.filter { $0.unavailableReason == reason }.count) · \(reason)")
+            }
+            return
+        }
         if CommandLine.arguments.count == 3 {
             try await launchServices(
                 app: URL(filePath: CommandLine.arguments[1]),
@@ -30,6 +39,9 @@ struct CheckRunner {
         try catalog.readsOnlyInstanceMetadataAndFilePresence()
         try catalog.obeysConfiguredCockpitDirectory()
         try catalog.rejectsSharedLocationsAndCredentialSymlinks()
+        try catalog.prefersActiveInstancesAndReadsLatestBoundAccountQuota()
+        try catalog.keepsAnEmptyActiveRegistryAuthoritative()
+        try catalog.rejectsAnUnpreparedAccountBinding()
 
         let restart = OnlookRestartTests()
         try await restart.quitsOnlookAndLaunchesWithSelectedHome()
@@ -39,7 +51,8 @@ struct CheckRunner {
         await restart.rejectsMultipleOnlookProcesses()
         await restart.doesNotReplaceAnOnlookOpenedWhileWaiting()
         await restart.rechecksSelectionBeforeRelaunch()
-        print("10 checks passed")
+        await restart.rejectsAChangedAccountBinding()
+        print("14 checks passed")
     }
 
     @MainActor
@@ -106,7 +119,7 @@ struct InstanceCatalogTests {
         let preference = fixture.root.appending(path: ".cockpit_tools-data-root.json")
         try JSONEncoder().encode(configured.path).write(to: preference)
         let result = try InstanceCatalog(home: fixture.root, environment: [:]).load()
-        expect(result.map(\.name) == ["A"])
+        expect(result.map(\.name) == ["默认实例", "A"])
     }
 
     func rejectsSharedLocationsAndCredentialSymlinks() throws {
@@ -121,8 +134,79 @@ struct InstanceCatalogTests {
         }
         try fixture.store([first, duplicate, symlink])
         let result = try InstanceCatalog(home: fixture.root, environment: [:]).load()
-        expect(result.count == 3)
+        expect(result.count == 4)
         expect(result.allSatisfy { $0.unavailableReason != nil })
+    }
+
+    func prefersActiveInstancesAndReadsLatestBoundAccountQuota() throws {
+        let fixture = try Fixture()
+        defer { fixture.remove() }
+        let stale = try fixture.profile("Legacy", authFile: true)
+        let a = try fixture.profile("A", authFile: true, binding: "paid")
+        let b = try fixture.profile("B", authFile: true, binding: "free")
+        let c = try fixture.profile("C", authFile: true, binding: "missing")
+        _ = try fixture.profile("default", authFile: true, folder: ".codex")
+        try fixture.store([stale])
+        try fixture.writeRegistry([a, b, c], followLocal: true)
+        try fixture.writeDatabase("codex_accounts.sqlite", """
+            CREATE TABLE account_index_state(singleton INTEGER, state TEXT);
+            CREATE TABLE summaries(source INTEGER, position INTEGER, account_id TEXT, email TEXT, plan_type TEXT);
+            INSERT INTO account_index_state VALUES(1, '{"complete":true,"source":1,"current_id":"paid"}');
+            INSERT INTO summaries VALUES
+              (0, 0, 'paid', 'old@example.test', 'free'),
+              (1, 0, 'paid', 'a@example.test', 'plus'),
+              (1, 1, 'free', 'b@example.test', 'free');
+            """)
+        try fixture.writeDatabase("codex-quota-history-v1.sqlite", """
+            CREATE TABLE quota_samples(account_id TEXT, short_remaining INTEGER, weekly_remaining INTEGER, observed_at INTEGER);
+            INSERT INTO quota_samples VALUES
+              ('free', NULL, 0, 1700000001000),
+              ('paid', 8, 6, 1700000000000),
+              ('paid', 42, 64, 1700000002000),
+              ('someone-else', 99, 99, 1700000003000);
+            """)
+        let catalog = InstanceCatalog(home: fixture.root, environment: ["CODEX_HOME": a["userDataDir"] as! String])
+        let profiles = try catalog.load()
+        expect(profiles.map(\.name) == ["默认实例", "A", "B", "C"])
+        expect(profiles[0].home.lastPathComponent == ".codex")
+        expect(profiles[1].unavailableReason == nil)
+        expect(profiles[0].unavailableReason == nil)
+        expect(profiles[0].planType == "plus")
+        expect(profiles[0].accountEmail == "a@example.test")
+        expect(profiles[0].quota == profiles[1].quota)
+        expect(profiles[1].quota?.shortRemaining == 42)
+        expect(profiles[1].quota?.longRemaining == 64)
+        expect(profiles[1].quota?.observedAt == Date(timeIntervalSince1970: 1_700_000_002))
+        expect(profiles[2].quota?.shortRemaining == nil)
+        expect(profiles[2].quota?.longRemaining == 0)
+        expect(profiles[3].quota == nil)
+        try fixture.writeDatabase("codex-quota-history-v1.sqlite", """
+            INSERT INTO quota_samples VALUES ('paid', 42, 0, 1700000004000);
+            """)
+        let refreshed = try catalog.load()
+        expect(refreshed[1].quota?.shortRemaining == 0)
+    }
+
+    func keepsAnEmptyActiveRegistryAuthoritative() throws {
+        let fixture = try Fixture()
+        defer { fixture.remove() }
+        let stale = try fixture.profile("Legacy", authFile: true)
+        try fixture.store([stale])
+        try fixture.writeRegistry([], followLocal: false)
+        let profiles = try InstanceCatalog(home: fixture.root, environment: [:]).load()
+        expect(profiles.map(\.id) == [CodexProfile.defaultID])
+    }
+
+    func rejectsAnUnpreparedAccountBinding() throws {
+        let fixture = try Fixture()
+        defer { fixture.remove() }
+        let changed = try fixture.profile("Changed", authFile: true, binding: "new")
+        let directory = URL(filePath: changed["userDataDir"] as! String)
+        try Data(#"{"writer":"cockpit","account_id":"old"}"#.utf8)
+            .write(to: directory.appending(path: ".cockpit_codex_auth.json"))
+        try fixture.store([changed])
+        let result = try InstanceCatalog(home: fixture.root, environment: [:]).load()
+        expect(result[1].unavailableReason?.contains("绑定已变更") == true)
     }
 
     private struct Fixture {
@@ -144,6 +228,34 @@ struct InstanceCatalogTests {
             try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
             try JSONSerialization.data(withJSONObject: ["instances": profiles])
                 .write(to: folder.appending(path: "codex_instances.json"))
+        }
+
+        func writeRegistry(_ profiles: [[String: Any]], followLocal: Bool) throws {
+            let statements = profiles.enumerated().map { index, profile -> String in
+                let id = profile["id"] as! String
+                let name = profile["name"] as! String
+                let directory = profile["userDataDir"] as! String
+                let account = profile["bindAccountId"] as! String
+                return """
+                    INSERT INTO instance_profiles VALUES ('codex_instances.json', \(index), '\(id)', '\(directory)', '\(account)', '{"name":"\(name)"}');
+                    """
+            }
+            try writeDatabase("instance_registry.sqlite", """
+                PRAGMA user_version = 1;
+                CREATE TABLE instance_registry(registry TEXT, active INTEGER, state TEXT);
+                CREATE TABLE instance_profiles(registry TEXT, position INTEGER, instance_id TEXT, user_data_dir TEXT, account_id TEXT, profile TEXT);
+                INSERT INTO instance_registry VALUES('codex_instances.json', 1, '{"defaults":{"followLocalAccount":\(followLocal)}}');
+                \(statements.joined(separator: "\n"))
+                """)
+        }
+
+        func writeDatabase(_ name: String, _ sql: String) throws {
+            let dir = root.appending(path: ".cockpit_tools")
+            try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+            var db: OpaquePointer?
+            defer { sqlite3_close(db) }
+            expect(sqlite3_open(dir.appending(path: name).path, &db) == SQLITE_OK)
+            expect(sqlite3_exec(db, sql, nil, nil, nil) == SQLITE_OK)
         }
 
         func remove() { try? FileManager.default.removeItem(at: root) }
@@ -225,6 +337,16 @@ struct OnlookRestartTests {
             try await controller.apply(selection)
         }
         expect(app.launchedHomes.isEmpty)
+    }
+
+    func rejectsAChangedAccountBinding() async {
+        let app = FakeLifecycle()
+        let changed = CodexProfile(id: selection.id, name: selection.name, home: selection.home, accountID: "new")
+        let controller = OnlookRestart(lifecycle: app, profiles: { [changed] })
+        await expectError(SwitchError.profileChanged) {
+            try await controller.apply(selection)
+        }
+        expect(app.quits.isEmpty)
     }
 
     func rechecksSelectionBeforeRelaunch() async {
