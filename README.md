@@ -2,6 +2,10 @@
 
 在 Mac 上为 Onlook 选择一个 Cockpit 已绑定的 Codex 实例。工具使用 macOS 的正常退出流程，并只在重开 Onlook 时给它指定所选实例的 `CODEX_HOME`。选择一个实例不会改写默认 Codex 账号或切换其他应用。
 
+## 下载
+
+[Mac 安装包](https://dev.dyxiguajun.dpdns.org/onlook-switch/)（私有预览，需要 Cloudflare Access）。当前安装包适用于 macOS 14 或更新版本的 Apple Silicon Mac。
+
 ## 使用
 
 1. 打开「Onlook 账号切换.app」。
