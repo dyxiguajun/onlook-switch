@@ -20,6 +20,10 @@ private func expect(_ condition: @autoclosure () -> Bool, file: StaticString = #
 struct CheckRunner {
     @MainActor
     static func main() async throws {
+        if CommandLine.arguments.dropFirst().first == "--benchmark" {
+            try await runBenchmark()
+            return
+        }
         if CommandLine.arguments.dropFirst().first == "--inventory" {
             let profiles = try InstanceCatalog().load()
             print("Instances: \(profiles.count), selectable: \(profiles.filter { $0.unavailableReason == nil }.count), with quota: \(profiles.filter { $0.quota != nil }.count), with plan: \(profiles.filter { $0.planType != nil }.count)")
@@ -209,7 +213,7 @@ struct InstanceCatalogTests {
         expect(result[1].unavailableReason?.contains("绑定已变更") == true)
     }
 
-    private struct Fixture {
+    struct Fixture {
         let root: URL
         init() throws {
             root = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString, directoryHint: .isDirectory)
