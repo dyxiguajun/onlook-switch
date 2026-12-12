@@ -9,7 +9,7 @@ struct OnlookSwitchApp: App {
             SwitcherView()
         }
         .windowResizability(.contentMinSize)
-        .defaultSize(width: 570, height: 610)
+        .defaultSize(width: 604, height: 580)
     }
 }
 
@@ -19,6 +19,7 @@ private struct SwitcherView: View {
     @State private var selection: CodexProfile.ID?
     @State private var error: String?
     @State private var busy = false
+    @State private var refreshing = true
     @State private var refreshID = 0
     @State private var agents: OnlookAgents?
     @State private var queryProfile: CodexProfile?
@@ -28,81 +29,98 @@ private struct SwitcherView: View {
 
     private var selected: CodexProfile? { profiles.first { $0.id == selection } }
 
+    private var canAct: Bool { !busy && selected != nil && selected?.unavailableReason == nil }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
-            HStack(spacing: 12) {
-                Image(systemName: "arrow.left.arrow.right.circle.fill")
-                    .font(.system(size: 34))
-                    .foregroundStyle(Color.accentColor)
-                    .accessibilityHidden(true)
-                VStack(alignment: .leading, spacing: 3) {
-                    Text("Onlook 账号切换").font(.title2.weight(.semibold))
-                    Text(agents?.summary ?? "正在检查 Onlook 后端…")
-                        .font(.callout)
-                        .foregroundStyle(.secondary)
+            HStack(spacing: 10) {
+                Image(nsImage: NSApplication.shared.applicationIconImage)
+                    .resizable().frame(width: 54, height: 54).accessibilityHidden(true)
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("Onlook 账号切换").font(.title2.bold())
+                    Label(agents?.summary ?? (refreshing ? "正在检查 Onlook 后端…" : "后端未确认，请刷新"), systemImage: "waveform.path.ecg")
+                        .font(.callout).foregroundStyle(.secondary)
+                        .lineLimit(2).help(agents?.summary ?? "")
                 }
-                Spacer()
-                Button(action: { refresh(clearMessage: true) }) {
-                    Label("刷新实例与额度", systemImage: "arrow.clockwise")
-                        .labelStyle(.iconOnly)
+                Spacer(minLength: 4)
+                Button { refresh(clearMessage: true) } label: {
+                    Label("刷新", systemImage: "arrow.clockwise")
                 }
-                .help("重新读取 Cockpit 的实例和额度缓存")
-                .disabled(busy)
+                .keyboardShortcut("r").disabled(busy || refreshing)
+                .help("重新检测后端并读取本地缓存，不联网（⌘R）")
             }
 
-            if profiles.isEmpty {
-                ContentUnavailableView("没有可选实例", systemImage: "person.crop.circle.badge.plus",
-                    description: Text("在 Cockpit 的 Codex 多开管理中绑定账号，然后刷新。"))
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-            } else {
-                List(selection: $selection) {
-                    ForEach(profiles) { profile in
-                        ProfileRow(profile: profile, observed: agents?.profileID == profile.id,
-                                   lastLaunched: lastLaunchedProfileID == profile.id)
-                            .padding(.vertical, 7)
-                        .tag(profile.id)
+            VStack(spacing: 0) {
+                HStack(spacing: 16) {
+                    Text("Codex 实例 · \(profiles.count)")
+                    Spacer(minLength: 0)
+                    ForEach(["短周期剩余", "长周期剩余"], id: \.self) { title in
+                        Text(title).frame(width: 85, alignment: .leading)
                     }
                 }
-                .listStyle(.inset)
-                .frame(minHeight: 140)
-                .disabled(busy)
-                .accessibilityLabel("Cockpit Codex 实例")
+                .font(.caption.weight(.semibold)).foregroundStyle(.secondary)
+                .padding(.horizontal, 24).padding(.vertical, 10)
+                .background(Color.primary.opacity(0.035))
+                Divider()
+                if profiles.isEmpty {
+                    Group {
+                        if refreshing {
+                            ProgressView("正在读取实例…").controlSize(.small)
+                        } else {
+                            ContentUnavailableView("没有可选实例", systemImage: "person.crop.circle.badge.plus",
+                                description: Text("在 Cockpit 的 Codex 多开管理中绑定账号，然后刷新。"))
+                        }
+                    }.frame(maxWidth: .infinity, maxHeight: .infinity)
+                } else {
+                    List(selection: $selection) {
+                        ForEach(profiles) { profile in
+                            ProfileRow(profile: profile, observed: agents?.profileID == profile.id,
+                                       lastLaunched: lastLaunchedProfileID == profile.id)
+                                .listRowInsets(EdgeInsets(top: 11, leading: 16, bottom: 11, trailing: 16))
+                                .tag(profile.id)
+                        }
+                    }
+                    .listStyle(.plain).scrollContentBackground(.hidden)
+                    .disabled(busy).accessibilityLabel("Cockpit Codex 实例")
+                }
             }
+            .frame(minHeight: 155)
+            .background(Color(nsColor: .controlBackgroundColor), in: .rect(cornerRadius: 12))
+            .clipShape(.rect(cornerRadius: 12))
+            .overlay { RoundedRectangle(cornerRadius: 12).strokeBorder(.quaternary) }
 
             if let error {
                 Label(error, systemImage: "exclamationmark.circle").foregroundStyle(.red)
             } else if let progress {
-                HStack(spacing: 8) {
-                    ProgressView().controlSize(.small)
-                    Text(progress)
-                }
+                HStack(spacing: 8) { ProgressView().controlSize(.small); Text(progress) }
             } else if let completion {
                 Label(completion, systemImage: "checkmark.circle").foregroundStyle(.secondary)
             }
 
-            Divider()
-            Text("重开会停止 Onlook 管理的预览。独立终端里的服务器可继续运行。不同实例的 Codex 模型上下文各自保存，切换后原聊天可能需要新开一轮。")
-                .font(.footnote)
-                .foregroundStyle(.secondary)
-                .fixedSize(horizontal: false, vertical: true)
+            HStack(alignment: .top, spacing: 7) {
+                Image(systemName: "info.circle")
+                Text("重开将停止 Onlook 管理的预览，不影响独立终端。不同实例的上下文独立，原聊天可能需要新开一轮。")
+                    .fixedSize(horizontal: false, vertical: true)
+            }.font(.footnote).foregroundStyle(.secondary)
 
             HStack {
-                Button("查询登录与实时额度") { queryProfile = selected }
-                    .disabled(busy || selected == nil || selected?.unavailableReason != nil)
-                    .help("使用所选目录的 Codex 登录向服务端查询")
+                Button { queryProfile = selected } label: {
+                    Label("查询登录与实时额度", systemImage: "bolt.horizontal.circle")
+                }
+                .help("使用所选目录的 Codex 登录向服务端查询")
                 Spacer()
-                Button("切换并重开 Onlook", action: apply)
-                    .buttonStyle(.borderedProminent)
-                    .disabled(busy || selected == nil || selected?.unavailableReason != nil)
+                Button("切换并重开 Onlook", action: apply).buttonStyle(.borderedProminent)
             }
+            .controlSize(.large).disabled(!canAct)
         }
-        .padding(22)
+        .padding(20)
         .frame(minWidth: 500, minHeight: 460)
         .sheet(item: $queryProfile) { profile in
             CodexStatusView(profile: profile, catalog: catalog)
         }
         .task(id: refreshID) {
             guard !busy else { return }
+            refreshing = true
             do {
                 let rows = try await catalog.refresh()
                 guard !Task.isCancelled, !busy else { return }
@@ -118,6 +136,7 @@ private struct SwitcherView: View {
             agents = nil
             let observation = await OnlookAgents.observe(profiles: profiles)
             guard !Task.isCancelled, !busy else { return }
+            refreshing = false
             agents = observation
         }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
@@ -134,15 +153,15 @@ private struct SwitcherView: View {
     private func apply() {
         guard !busy, let profile = selected else { return }
         busy = true
+        refreshing = false
+        agents = nil
         refreshID += 1
         error = nil
         completion = nil
         Task { @MainActor in
-            var launched = false
             defer {
                 busy = false
                 progress = nil
-                if launched { refreshID += 1 }
             }
             do {
                 let restart = OnlookRestart(lifecycle: WorkspaceOnlook(), catalog: catalog)
@@ -150,7 +169,7 @@ private struct SwitcherView: View {
                     progress = phase == .quitting ? "正在等待 Onlook 退出…" : "正在打开 Onlook…"
                 }
                 lastLaunchedProfileID = profile.id
-                launched = true
+                refreshID += 1
                 completion = "已用「\(profile.name)」的 Codex 配置打开 Onlook。"
             } catch {
                 self.error = error.localizedDescription
@@ -169,25 +188,33 @@ private struct CodexStatusView: View {
     @State private var failure: String?
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            Text("\(profile.name) · Codex 登录与额度").font(.headline)
-            Text(profile.home.path).font(.caption).foregroundStyle(.secondary)
-                .lineLimit(1).truncationMode(.middle).help(profile.home.path)
+        VStack(alignment: .leading, spacing: 16) {
+            HStack(spacing: 12) {
+                Image(systemName: "bolt.horizontal.circle.fill").font(.largeTitle).foregroundStyle(.tint)
+                VStack(alignment: .leading, spacing: 3) {
+                    Text("\(profile.name) · 实时查询").font(.title3.bold()).lineLimit(2)
+                    Text(profile.home.path).font(.caption).foregroundStyle(.secondary)
+                        .lineLimit(1).truncationMode(.middle).help(profile.home.path)
+                }
+            }
+            Divider()
             if let status {
-                LabeledContent("目录内的登录", value: status.login)
+                LabeledContent("Codex 登录", value: status.login).textSelection(.enabled)
                 if let quota = status.quota {
-                    HStack(spacing: 18) {
-                        if let short = quota.shortRemaining { QuotaMeter(title: "短周期", remaining: short) }
-                        if let long = quota.longRemaining { QuotaMeter(title: "长周期", remaining: long) }
+                    HStack(spacing: 20) {
+                        QuotaMeter(title: "5 小时", remaining: quota.shortRemaining, expanded: true)
+                        QuotaMeter(title: "7 天", remaining: quota.longRemaining, expanded: true)
                     }
+                    .padding(14).background(.quaternary.opacity(0.5), in: .rect(cornerRadius: 10))
                     Text("查询于 \(quota.observedAt.formatted(date: .abbreviated, time: .standard))")
                         .font(.caption).foregroundStyle(.secondary)
                 }
-                if let note = status.quotaNote { Text(note).foregroundStyle(.secondary) }
+                if let note = status.quotaNote { Label(note, systemImage: "info.circle").foregroundStyle(.secondary) }
             } else if let failure {
                 Label(failure, systemImage: "exclamationmark.circle").foregroundStyle(.secondary)
             } else {
                 ProgressView("正在向 Codex 查询…").controlSize(.small)
+                    .frame(maxWidth: .infinity, minHeight: 80)
             }
             HStack {
                 if status != nil || failure != nil {
@@ -197,8 +224,7 @@ private struct CodexStatusView: View {
                 Button("关闭") { dismiss() }.keyboardShortcut(.cancelAction)
             }
         }
-        .padding(20)
-        .frame(minWidth: 360, idealWidth: 440)
+        .padding(22).frame(width: 440)
         .task(id: attempt) {
             do {
                 try await catalog.checked(profile)
@@ -220,88 +246,78 @@ private struct ProfileRow: View {
     let lastLaunched: Bool
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 7) {
-            HStack(spacing: 8) {
-                Text(profile.name).font(.body.weight(.semibold))
-                if let plan = profile.planType, !plan.isEmpty {
-                    Text(plan.uppercased())
-                        .font(.caption2.weight(.semibold))
-                        .foregroundStyle(.primary)
-                        .padding(.horizontal, 6)
-                        .padding(.vertical, 2)
-                        .background(.quaternary, in: Capsule())
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 16) {
+                VStack(alignment: .leading, spacing: 4) {
+                    HStack(spacing: 6) {
+                        Text(profile.name).font(.body.weight(.semibold)).lineLimit(1).help(profile.name)
+                        if let plan = profile.planType, !plan.isEmpty {
+                            Text(plan.uppercased()).font(.caption2.weight(.bold)).lineLimit(1)
+                                .padding(.horizontal, 6).padding(.vertical, 2)
+                                .background(.quaternary, in: Capsule())
+                        }
+                    }
+                    if let email = profile.accountEmail {
+                        Text(email).font(.caption).foregroundStyle(.secondary)
+                            .lineLimit(1).truncationMode(.middle).help(email)
+                    }
                 }
-                Spacer(minLength: 4)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                QuotaMeter(title: "短周期", remaining: profile.quota?.shortRemaining)
+                QuotaMeter(title: "长周期", remaining: profile.quota?.longRemaining)
+            }
+            HStack(spacing: 10) {
                 if observed {
-                    Label("Codex 后端目录", systemImage: "link")
-                        .font(.caption).foregroundStyle(.secondary)
+                    Label("Codex 后端目录", systemImage: "link").fontWeight(.semibold)
+                        .help("检测到 Onlook 的 Codex 后端正在使用该目录，登录信息请单独查询。")
                 }
-                if lastLaunched {
-                    Text("上次启动").font(.caption).foregroundStyle(.secondary)
-                }
-            }
-
-            if let email = profile.accountEmail {
-                Text(email)
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
-                    .truncationMode(.middle)
-            }
-
-            if let quota = profile.quota {
-                HStack(spacing: 18) {
-                    if let short = quota.shortRemaining {
-                        QuotaMeter(title: "短周期", remaining: short)
-                    }
-                    if let long = quota.longRemaining {
-                        QuotaMeter(title: "长周期", remaining: long)
-                    }
-                    Spacer(minLength: 0)
+                if lastLaunched { Label("上次启动", systemImage: "clock.arrow.circlepath").foregroundStyle(.secondary) }
+                Spacer(minLength: 0)
+                if let quota = profile.quota {
                     Text("缓存 \(quota.observedAt, format: .dateTime.month().day().hour().minute())")
-                        .font(.caption2)
-                        .foregroundStyle(.secondary)
-                        .help("Cockpit 记录额度的时间")
-                        .accessibilityLabel("额度缓存时间")
-                        .accessibilityValue(Text(quota.observedAt, format: .dateTime.month().day().hour().minute()))
+                        .foregroundStyle(.secondary).help("Cockpit 记录额度的时间，并非实时查询")
+                } else {
+                    Text("暂无额度缓存").foregroundStyle(.secondary)
                 }
-            } else {
-                Text("暂无额度缓存").font(.caption).foregroundStyle(.secondary)
-            }
-
+            }.font(.caption2)
             if let reason = profile.unavailableReason {
-                Text(reason).font(.caption).foregroundStyle(.secondary)
+                Label(reason, systemImage: "exclamationmark.triangle").font(.caption).foregroundStyle(.secondary)
             }
         }
+        .contentShape(Rectangle())
     }
 }
 
 private struct QuotaMeter: View {
     let title: String
-    let remaining: Int
+    let remaining: Int?
+    var expanded = false
 
     private var tint: Color {
-        switch remaining {
+        switch remaining ?? 0 {
         case 0...20: .red
         case 21...60: .orange
-        default: .green
+        default: .teal
         }
     }
 
     var body: some View {
-        HStack(spacing: 5) {
-            Text(title).foregroundStyle(.secondary)
-            ProgressView(value: Double(remaining), total: 100)
-                .progressViewStyle(.linear)
-                .tint(tint)
-                .frame(width: 38)
-                .accessibilityHidden(true)
-            Text("\(remaining)%")
-                .monospacedDigit()
+        VStack(alignment: .leading, spacing: 6) {
+            HStack {
+                if expanded { Text(title).font(.callout).foregroundStyle(.secondary); Spacer() }
+                Text(remaining.map { "\($0)%" } ?? "—")
+                    .font(expanded ? .title2.bold() : .body.weight(.semibold)).monospacedDigit()
+            }
+            GeometryReader { geometry in
+                Capsule().fill(.primary.opacity(0.12))
+                if let remaining {
+                    Capsule().fill(tint).frame(width: geometry.size.width * CGFloat(remaining) / 100)
+                }
+            }.frame(height: expanded ? 7 : 5)
         }
-        .font(.caption)
+        .frame(width: expanded ? nil : 85)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(title)
-        .accessibilityValue("剩余 \(remaining)%")
+        .accessibilityValue(remaining.map { "剩余 \($0)%" } ?? "暂无数据")
     }
 }
