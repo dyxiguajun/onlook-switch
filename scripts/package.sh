@@ -11,7 +11,14 @@ swift build --configuration release
 staging="$(mktemp -d "${TMPDIR:-/tmp}/onlook-switch-package.XXXXXX")"
 trap 'rm -rf "$staging"' EXIT HUP INT TERM
 bundle="$staging/Onlook 账号切换.app"
-mkdir -p "$bundle/Contents/MacOS"
+icons="$staging/AppIcon.iconset"
+mkdir -p "$bundle/Contents/MacOS" "$bundle/Contents/Resources" "$icons"
+for size in 16 32 128 256 512; do
+    /usr/bin/sips -z "$size" "$size" Artwork/AppIcon.png --out "$icons/icon_${size}x${size}.png" >/dev/null
+    double=$((size * 2))
+    /usr/bin/sips -z "$double" "$double" Artwork/AppIcon.png --out "$icons/icon_${size}x${size}@2x.png" >/dev/null
+done
+/usr/bin/iconutil -c icns "$icons" -o "$bundle/Contents/Resources/AppIcon.icns"
 install -m 755 "$bin_dir/OnlookSwitch" "$bundle/Contents/MacOS/OnlookSwitch"
 install -m 644 Sources/OnlookSwitchApp/Info.plist "$bundle/Contents/Info.plist"
 /usr/bin/codesign --force --sign - "$bundle"

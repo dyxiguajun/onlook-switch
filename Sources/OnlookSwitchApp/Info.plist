@@ -8,6 +8,8 @@
     <string>Onlook 账号切换</string>
     <key>CFBundleDisplayName</key>
     <string>Onlook 账号切换</string>
+    <key>CFBundleIconFile</key>
+    <string>AppIcon.icns</string>
     <key>CFBundleExecutable</key>
     <string>OnlookSwitch</string>
     <key>CFBundlePackageType</key>
