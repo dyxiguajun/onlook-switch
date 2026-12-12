@@ -20,6 +20,8 @@ private struct SwitcherView: View {
     @State private var error: String?
     @State private var busy = false
     @State private var refreshID = 0
+    @State private var agents: OnlookAgents?
+    @State private var queryProfile: CodexProfile?
     @State private var progress: String?
     @State private var completion: String?
     @AppStorage("lastLaunchedProfileID") private var lastLaunchedProfileID = ""
@@ -35,7 +37,7 @@ private struct SwitcherView: View {
                     .accessibilityHidden(true)
                 VStack(alignment: .leading, spacing: 3) {
                     Text("Onlook 账号切换").font(.title2.weight(.semibold))
-                    Text("选择 Cockpit 实例。额度来自本机缓存。")
+                    Text(agents?.summary ?? "正在检查 Onlook 后端…")
                         .font(.callout)
                         .foregroundStyle(.secondary)
                 }
@@ -55,7 +57,8 @@ private struct SwitcherView: View {
             } else {
                 List(selection: $selection) {
                     ForEach(profiles) { profile in
-                        ProfileRow(profile: profile, lastLaunched: lastLaunchedProfileID == profile.id)
+                        ProfileRow(profile: profile, observed: agents?.profileID == profile.id,
+                                   lastLaunched: lastLaunchedProfileID == profile.id)
                             .padding(.vertical, 7)
                         .tag(profile.id)
                     }
@@ -84,6 +87,9 @@ private struct SwitcherView: View {
                 .fixedSize(horizontal: false, vertical: true)
 
             HStack {
+                Button("查询登录与实时额度") { queryProfile = selected }
+                    .disabled(busy || selected == nil || selected?.unavailableReason != nil)
+                    .help("使用所选目录的 Codex 登录向服务端查询")
                 Spacer()
                 Button("切换并重开 Onlook", action: apply)
                     .buttonStyle(.borderedProminent)
@@ -92,6 +98,9 @@ private struct SwitcherView: View {
         }
         .padding(22)
         .frame(minWidth: 500, minHeight: 460)
+        .sheet(item: $queryProfile) { profile in
+            CodexStatusView(profile: profile, catalog: catalog)
+        }
         .task(id: refreshID) {
             guard !busy else { return }
             do {
@@ -106,6 +115,10 @@ private struct SwitcherView: View {
                 selection = nil
                 self.error = error.localizedDescription
             }
+            agents = nil
+            let observation = await OnlookAgents.observe(profiles: profiles)
+            guard !Task.isCancelled, !busy else { return }
+            agents = observation
         }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
             refresh()
@@ -125,9 +138,11 @@ private struct SwitcherView: View {
         error = nil
         completion = nil
         Task { @MainActor in
+            var launched = false
             defer {
                 busy = false
                 progress = nil
+                if launched { refreshID += 1 }
             }
             do {
                 let restart = OnlookRestart(lifecycle: WorkspaceOnlook(), catalog: catalog)
@@ -135,6 +150,7 @@ private struct SwitcherView: View {
                     progress = phase == .quitting ? "正在等待 Onlook 退出…" : "正在打开 Onlook…"
                 }
                 lastLaunchedProfileID = profile.id
+                launched = true
                 completion = "已用「\(profile.name)」的 Codex 配置打开 Onlook。"
             } catch {
                 self.error = error.localizedDescription
@@ -144,8 +160,63 @@ private struct SwitcherView: View {
 }
 
 
+private struct CodexStatusView: View {
+    let profile: CodexProfile
+    let catalog: InstanceCatalog
+    @Environment(\.dismiss) private var dismiss
+    @State private var attempt = 0
+    @State private var status: CodexStatus?
+    @State private var failure: String?
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text("\(profile.name) · Codex 登录与额度").font(.headline)
+            Text(profile.home.path).font(.caption).foregroundStyle(.secondary)
+                .lineLimit(1).truncationMode(.middle).help(profile.home.path)
+            if let status {
+                LabeledContent("目录内的登录", value: status.login)
+                if let quota = status.quota {
+                    HStack(spacing: 18) {
+                        if let short = quota.shortRemaining { QuotaMeter(title: "短周期", remaining: short) }
+                        if let long = quota.longRemaining { QuotaMeter(title: "长周期", remaining: long) }
+                    }
+                    Text("查询于 \(quota.observedAt.formatted(date: .abbreviated, time: .standard))")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
+                if let note = status.quotaNote { Text(note).foregroundStyle(.secondary) }
+            } else if let failure {
+                Label(failure, systemImage: "exclamationmark.circle").foregroundStyle(.secondary)
+            } else {
+                ProgressView("正在向 Codex 查询…").controlSize(.small)
+            }
+            HStack {
+                if status != nil || failure != nil {
+                    Button("重新查询") { status = nil; failure = nil; attempt += 1 }
+                }
+                Spacer()
+                Button("关闭") { dismiss() }.keyboardShortcut(.cancelAction)
+            }
+        }
+        .padding(20)
+        .frame(minWidth: 360, idealWidth: 440)
+        .task(id: attempt) {
+            do {
+                try await catalog.checked(profile)
+                try Task.checkCancellation()
+                let result = try await CodexStatus.read(home: profile.home)
+                try await catalog.checked(profile)
+                try Task.checkCancellation()
+                status = result
+            } catch {
+                if !Task.isCancelled { failure = error.localizedDescription }
+            }
+        }
+    }
+}
+
 private struct ProfileRow: View {
     let profile: CodexProfile
+    let observed: Bool
     let lastLaunched: Bool
 
     var body: some View {
@@ -161,6 +232,10 @@ private struct ProfileRow: View {
                         .background(.quaternary, in: Capsule())
                 }
                 Spacer(minLength: 4)
+                if observed {
+                    Label("Codex 后端目录", systemImage: "link")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
                 if lastLaunched {
                     Text("上次启动").font(.caption).foregroundStyle(.secondary)
                 }
@@ -183,7 +258,7 @@ private struct ProfileRow: View {
                         QuotaMeter(title: "长周期", remaining: long)
                     }
                     Spacer(minLength: 0)
-                    Text(quota.observedAt, format: .dateTime.month().day().hour().minute())
+                    Text("缓存 \(quota.observedAt, format: .dateTime.month().day().hour().minute())")
                         .font(.caption2)
                         .foregroundStyle(.secondary)
                         .help("Cockpit 记录额度的时间")

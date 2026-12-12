@@ -24,6 +24,18 @@ struct CheckRunner {
             try await runBenchmark()
             return
         }
+        if CommandLine.arguments.dropFirst().first == "--check-bundled-codex" {
+            // Keep this opt-in integration check away from the user's credential store.
+            let root = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString, directoryHint: .isDirectory)
+            try FileManager.default.createDirectory(at: root, withIntermediateDirectories: false)
+            defer { try? FileManager.default.removeItem(at: root) }
+            try Data("cli_auth_credentials_store = \"file\"\n[analytics]\nenabled = false\n".utf8)
+                .write(to: root.appending(path: "config.toml"))
+            let status = try await CodexStatus.read(home: root)
+            precondition(status.quota == nil && status.login.contains("未登录"))
+            print("Signed Codex CLI returned a logged-out account in an isolated home.")
+            return
+        }
         if CommandLine.arguments.dropFirst().first == "--inventory" {
             let profiles = try InstanceCatalog().load()
             print("Instances: \(profiles.count), selectable: \(profiles.filter { $0.unavailableReason == nil }.count), with quota: \(profiles.filter { $0.quota != nil }.count), with plan: \(profiles.filter { $0.planType != nil }.count)")
@@ -60,7 +72,9 @@ struct CheckRunner {
         await restart.doesNotReplaceAnOnlookOpenedWhileWaiting()
         await restart.rechecksSelectionBeforeRelaunch()
         await restart.rejectsAChangedAccountBinding()
-        print("18 checks passed")
+        try await checkOnlookAgents()
+        try await checkCodexStatus()
+        print("18 catalog/restart checks and both live-status check suites passed")
     }
 
     @MainActor
