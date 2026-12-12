@@ -73,7 +73,7 @@ func runBenchmark() async throws {
             }
         }
         let selected = try catalog.load().last!
-        let restart = OnlookRestart(lifecycle: BenchmarkLifecycle(), profiles: catalog.load)
+        let restart = OnlookRestart(lifecycle: BenchmarkLifecycle(), catalog: catalog)
         try await measure("switch-guards") {
             let pid = try await restart.apply(selected)
             precondition(pid == 42)

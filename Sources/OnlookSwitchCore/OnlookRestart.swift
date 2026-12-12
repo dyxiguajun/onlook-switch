@@ -49,24 +49,24 @@ public enum SwitchPhase: Equatable {
 @MainActor
 public struct OnlookRestart {
     private let lifecycle: any OnlookLifecycle
-    private let profiles: () throws -> [CodexProfile]
+    private let validate: (CodexProfile) async throws -> Void
     private let timeout: Duration
     private let interval: Duration
 
-    public init(
+    private init(
         lifecycle: any OnlookLifecycle,
-        profiles: @escaping () throws -> [CodexProfile],
+        validate: @escaping (CodexProfile) async throws -> Void,
         timeout: Duration = .seconds(15),
         interval: Duration = .milliseconds(200)
     ) {
         self.lifecycle = lifecycle
-        self.profiles = profiles
+        self.validate = validate
         self.timeout = timeout
         self.interval = interval
     }
 
     public func apply(_ profile: CodexProfile, progress: (SwitchPhase) -> Void = { _ in }) async throws -> Int32 {
-        try validate(profile)
+        try await validate(profile)
         guard let app = lifecycle.applicationURL() else { throw SwitchError.onlookMissing }
 
         let running = lifecycle.runningProcessIDs()
@@ -86,7 +86,7 @@ public struct OnlookRestart {
         }
 
         // Recheck after quit in case the selected Cockpit profile changed during the wait.
-        try validate(profile)
+        try await validate(profile)
         guard lifecycle.runningProcessIDs().isEmpty else { throw SwitchError.anotherLaunch }
         progress(.opening)
         do {
@@ -96,9 +96,18 @@ public struct OnlookRestart {
         }
     }
 
-    private func validate(_ profile: CodexProfile) throws {
-        guard let latest = try profiles().first(where: { $0.id == profile.id }),
-              latest.home == profile.home, latest.accountID == profile.accountID else { throw SwitchError.profileChanged }
-        if let reason = latest.unavailableReason { throw SwitchError.profileUnavailable(reason) }
+    public init(lifecycle: any OnlookLifecycle, catalog: InstanceCatalog) {
+        self.init(lifecycle: lifecycle) { profile in
+            try await catalog.checked(profile)
+        }
+    }
+
+    public init(
+        lifecycle: any OnlookLifecycle, profiles: @escaping () throws -> [CodexProfile],
+        timeout: Duration = .seconds(15), interval: Duration = .milliseconds(200)
+    ) {
+        self.init(lifecycle: lifecycle, validate: { profile in
+            try profile.validate(against: profiles().first { $0.id == profile.id })
+        }, timeout: timeout, interval: interval)
     }
 }

@@ -10,8 +10,6 @@ struct CockpitInstanceRegistry: Decodable {
         let name: String
         let userDataDir: String
         let bindAccountId: String?
-
-        var home: URL { canonicalDirectory(userDataDir) }
     }
 
     struct DefaultSettings: Decodable {
@@ -84,19 +82,24 @@ struct CockpitAccountIndex: Decodable {
         case currentAccountID = "current_account_id"
     }
 
-    static func load(in root: URL) throws -> Self? {
+    static func load(in root: URL, bindings: [String]) throws -> Self? {
         if let db = try ReadOnlySQLite(root.appending(path: "codex_accounts.sqlite")) {
+            // Keep the active source, default ID and bound summaries in one snapshot.
+            let ids = try JSONEncoder().encode(bindings)
             let rows = try db.rows("""
                 WITH active AS (
                   SELECT json_extract(state, '$.current_id') AS current_id,
                          json_extract(state, '$.source') AS source
                   FROM account_index_state
                   WHERE singleton = 1 AND json_extract(state, '$.complete') = 1
+                ), requested(id) AS (
+                  SELECT value FROM json_each(?) UNION SELECT trim(current_id, char(9,10,11,12,13,32)) FROM active
                 )
                 SELECT current_id, s.account_id, s.email, s.plan_type
-                FROM active LEFT JOIN summaries AS s ON s.source = active.source
+                FROM active CROSS JOIN requested AS r
+                LEFT JOIN summaries AS s ON s.source = active.source AND s.account_id = r.id
                 ORDER BY s.position
-                """) { row in
+                """, parameter: String(decoding: ids, as: UTF8.self)) { row in
                 (row.text(0), row.text(1), row.text(2), row.text(3))
             }
             if let first = rows.first {
@@ -118,22 +121,35 @@ struct CockpitQuotaHistory {
 
     func latest(for accountID: String) -> CodexQuotaSnapshot? {
         guard let db else { return nil }
-        let result = try? db.rows("""
+        // The index is (account_id, identity, observed_at), not (account_id, observed_at).
+        // Seek to both ends. Only trust the tail when the account has a single identity.
+        if let rows = try? db.rows("""
+            SELECT short_remaining, weekly_remaining, observed_at,
+                   identity = (SELECT min(identity) FROM quota_samples WHERE account_id = ?1)
+            FROM quota_samples WHERE account_id = ?1
+            ORDER BY identity DESC, observed_at DESC LIMIT 1
+            """, parameter: accountID, { ($0.integer(3), snapshot($0)) }) {
+            guard let (unique, value) = rows.first else { return nil }
+            if unique == 1 { return value }
+        }
+        // Legacy schema or more than one identity: keep the original cross-identity order.
+        return try? db.rows("""
             SELECT short_remaining, weekly_remaining, observed_at
             FROM quota_samples WHERE account_id = ?
             ORDER BY observed_at DESC LIMIT 1
-            """, parameter: accountID) { row -> CodexQuotaSnapshot? in
-            guard let millis = row.integer(2), millis > 0 else { return nil }
-            let short = percent(row.integer(0))
-            let long = percent(row.integer(1))
-            guard short != nil || long != nil else { return nil }
-            return CodexQuotaSnapshot(
-                shortRemaining: long == 0 && short != nil ? 0 : short,
-                longRemaining: long,
-                observedAt: Date(timeIntervalSince1970: Double(millis) / 1_000)
-            )
-        }
-        return result?.first.flatMap { $0 }
+            """, parameter: accountID, snapshot).first.flatMap { $0 }
+    }
+
+    private func snapshot(_ row: ReadOnlySQLite.Row) -> CodexQuotaSnapshot? {
+        guard let millis = row.integer(2), millis > 0 else { return nil }
+        let short = percent(row.integer(0))
+        let long = percent(row.integer(1))
+        guard short != nil || long != nil else { return nil }
+        return CodexQuotaSnapshot(
+            shortRemaining: long == 0 && short != nil ? 0 : short,
+            longRemaining: long,
+            observedAt: Date(timeIntervalSince1970: Double(millis) / 1_000)
+        )
     }
 
     private func percent(_ value: Int?) -> Int? {

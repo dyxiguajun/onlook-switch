@@ -46,6 +46,10 @@ struct CheckRunner {
         try catalog.prefersActiveInstancesAndReadsLatestBoundAccountQuota()
         try catalog.keepsAnEmptyActiveRegistryAuthoritative()
         try catalog.rejectsAnUnpreparedAccountBinding()
+        try catalog.indexedReadsKeepLatestAcrossIdentities()
+        try await catalog.rechecksAliasAndProjectionChanges()
+        try await catalog.rechecksDefaultBinding()
+        try catalog.handlesIncompleteSQLiteAndBackups()
 
         let restart = OnlookRestartTests()
         try await restart.quitsOnlookAndLaunchesWithSelectedHome()
@@ -56,7 +60,7 @@ struct CheckRunner {
         await restart.doesNotReplaceAnOnlookOpenedWhileWaiting()
         await restart.rechecksSelectionBeforeRelaunch()
         await restart.rejectsAChangedAccountBinding()
-        print("14 checks passed")
+        print("18 checks passed")
     }
 
     @MainActor
@@ -211,6 +215,94 @@ struct InstanceCatalogTests {
         try fixture.store([changed])
         let result = try InstanceCatalog(home: fixture.root, environment: [:]).load()
         expect(result[1].unavailableReason?.contains("绑定已变更") == true)
+    }
+
+    func indexedReadsKeepLatestAcrossIdentities() throws {
+        let fixture = try Fixture()
+        defer { fixture.remove() }
+        try fixture.store([fixture.profile("A", authFile: true, binding: "  one  ")])
+        try fixture.writeDatabase("codex_accounts.sqlite", """
+            CREATE TABLE account_index_state(singleton INTEGER PRIMARY KEY, state TEXT);
+            CREATE TABLE summaries(source INTEGER, position INTEGER, account_id TEXT, email TEXT, plan_type TEXT);
+            INSERT INTO account_index_state VALUES(1, '{"complete":true,"source":1,"current_id":"other"}');
+            INSERT INTO summaries VALUES (1,2,'one','later','plus'),(1,1,'one','first','plus'),(1,3,'other','default','team');
+            """)
+        try fixture.writeDatabase("codex-quota-history-v1.sqlite", """
+            CREATE TABLE quota_samples(account_id TEXT, identity TEXT NOT NULL, observed_at INTEGER,
+                                       short_remaining INTEGER, weekly_remaining INTEGER);
+            CREATE INDEX quota_samples_observation ON quota_samples(account_id,identity,observed_at);
+            INSERT INTO quota_samples VALUES ('one','a',2000,35,76),('one','z',1000,95,80),('other','x',5000,7,80);
+            """)
+        let catalog = InstanceCatalog(home: fixture.root, environment: [:])
+        let rows = try catalog.load()
+        expect(rows[0].accountEmail == "default" && rows[1].accountEmail == "first")
+        expect(rows[1].quota?.shortRemaining == 35)
+        try fixture.writeDatabase("codex-quota-history-v1.sqlite", "INSERT INTO quota_samples VALUES ('one','z',3000,101,-1);")
+        let updated = try catalog.load()
+        expect(updated[1].quota == nil) // Don't resurrect an older valid value.
+    }
+
+    @MainActor
+    func rechecksAliasAndProjectionChanges() async throws {
+        let fixture = try Fixture()
+        defer { fixture.remove() }
+        let a = try fixture.profile("A", authFile: true)
+        try fixture.store([a])
+        let catalog = InstanceCatalog(home: fixture.root, environment: [:])
+        let selected = try catalog.load()[1]
+        let alias = fixture.root.appending(path: "Alias")
+        try FileManager.default.createSymbolicLink(at: alias, withDestinationURL: selected.home)
+        try fixture.store([a, ["id": "alias", "name": "Alias", "bindAccountId": "other", "userDataDir": alias.path]])
+        let app = FakeLifecycle()
+        let restart = OnlookRestart(lifecycle: app, catalog: catalog)
+        await expectError(.profileUnavailable("此实例需要独立的 Codex 目录")) { try await restart.apply(selected) }
+        try fixture.store([a, a])
+        await expectError(.profileChanged) { try await restart.apply(selected) }
+        expect(app.quits.isEmpty)
+        try fixture.store([a])
+        let marker = selected.home.appending(path: ".cockpit_codex_auth.json")
+        await expectError(.profileUnavailable("账号绑定已变更，请先在 Cockpit 中启动该实例")) {
+            try await restart.apply(selected) { phase in
+                if phase == .quitting { try! Data(#"{"writer":"cockpit","account_id":"other"}"#.utf8).write(to: marker) }
+            }
+        }
+        expect(app.quits == [42] && app.launchedHomes.isEmpty)
+        try Data(repeating: 32, count: 65537).write(to: marker)
+        let rows = try catalog.load()
+        expect(rows[1].unavailableReason != nil)
+    }
+
+    @MainActor
+    func rechecksDefaultBinding() async throws {
+        let fixture = try Fixture()
+        defer { fixture.remove() }
+        _ = try fixture.profile("default", authFile: true, folder: ".codex")
+        try fixture.writeRegistry([], followLocal: true)
+        let file = fixture.root.appending(path: ".cockpit_tools/codex_accounts.json")
+        try Data(#"{"accounts":[],"current_account_id":"a"}"#.utf8).write(to: file)
+        let catalog = InstanceCatalog(home: fixture.root, environment: [:])
+        let selected = try catalog.load()[0]
+        try await catalog.checked(selected)
+        try Data(#"{"accounts":[],"current_account_id":"b"}"#.utf8).write(to: file)
+        let app = FakeLifecycle()
+        await expectError(.profileChanged) { try await OnlookRestart(lifecycle: app, catalog: catalog).apply(selected) }
+        expect(app.quits.isEmpty)
+    }
+
+    func handlesIncompleteSQLiteAndBackups() throws {
+        let fixture = try Fixture()
+        defer { fixture.remove() }
+        try fixture.store([fixture.profile("A", authFile: true, binding: "legacy")])
+        let root = fixture.root.appending(path: ".cockpit_tools")
+        try Data("broken".utf8).write(to: root.appending(path: "codex_accounts.json"))
+        try Data(#"{"accounts":[{"id":"legacy","email":"ok"}]}"#.utf8).write(to: root.appending(path: "codex_accounts.json.bak"))
+        try fixture.writeDatabase("codex_accounts.sqlite", """
+            CREATE TABLE account_index_state(singleton INTEGER, state TEXT);
+            CREATE TABLE summaries(source INTEGER, position INTEGER, account_id TEXT, email TEXT, plan_type TEXT);
+            INSERT INTO account_index_state VALUES(1, '{"complete":false,"source":1}');
+            """)
+        let rows = try InstanceCatalog(home: fixture.root, environment: [:]).load()
+        expect(rows[1].accountEmail == "ok")
     }
 
     struct Fixture {

@@ -19,6 +19,7 @@ private struct SwitcherView: View {
     @State private var selection: CodexProfile.ID?
     @State private var error: String?
     @State private var busy = false
+    @State private var refreshID = 0
     @State private var progress: String?
     @State private var completion: String?
     @AppStorage("lastLaunchedProfileID") private var lastLaunchedProfileID = ""
@@ -91,7 +92,21 @@ private struct SwitcherView: View {
         }
         .padding(22)
         .frame(minWidth: 500, minHeight: 460)
-        .onAppear { refresh() }
+        .task(id: refreshID) {
+            guard !busy else { return }
+            do {
+                let rows = try await catalog.refresh()
+                guard !Task.isCancelled, !busy else { return }
+                profiles = rows
+                if !rows.contains(where: { $0.id == selection }) { selection = nil }
+                error = nil
+            } catch {
+                guard !Task.isCancelled, !busy else { return }
+                profiles = []
+                selection = nil
+                self.error = error.localizedDescription
+            }
+        }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
             refresh()
         }
@@ -99,21 +114,14 @@ private struct SwitcherView: View {
 
     private func refresh(clearMessage: Bool = false) {
         guard !busy else { return }
-        error = nil
         if clearMessage { completion = nil }
-        do {
-            profiles = try catalog.load()
-            if !profiles.contains(where: { $0.id == selection }) { selection = nil }
-        } catch {
-            profiles = []
-            selection = nil
-            self.error = error.localizedDescription
-        }
+        refreshID += 1
     }
 
     private func apply() {
         guard !busy, let profile = selected else { return }
         busy = true
+        refreshID += 1
         error = nil
         completion = nil
         Task { @MainActor in
@@ -122,7 +130,7 @@ private struct SwitcherView: View {
                 progress = nil
             }
             do {
-                let restart = OnlookRestart(lifecycle: WorkspaceOnlook(), profiles: catalog.load)
+                let restart = OnlookRestart(lifecycle: WorkspaceOnlook(), catalog: catalog)
                 _ = try await restart.apply(profile) { phase in
                     progress = phase == .quitting ? "正在等待 Onlook 退出…" : "正在打开 Onlook…"
                 }
