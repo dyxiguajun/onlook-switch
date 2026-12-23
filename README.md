@@ -32,3 +32,7 @@ swift run -c release OnlookSwitchChecks --benchmark
 安装了上述官方 CLI 的 Mac 还可单独运行 `swift run -c release OnlookSwitchChecks --check-bundled-codex`。该检查创建临时空目录并配置文件凭据存储，验证签名、目录握手和未登录响应。性能基线、测试口径与瓶颈见 [性能记录](PERFORMANCE.md)。
 
 验证使用隔离的 Cockpit 实例清单及 macOS 替身应用，覆盖选中目录、正常退出、退出超时、重复运行及启动期间的状态变化。发布包在 `dist`，仅含 Mac 应用。当前包针对 Apple Silicon 构建，使用本地临时签名。
+
+## 许可
+
+本工具的自有源码采用 [MIT + NO CLAUDE (MITNC-1.0)](LICENSE)。Onlook、Cockpit 和 Codex 等外部软件不在本许可范围内。
