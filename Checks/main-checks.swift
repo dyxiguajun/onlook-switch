@@ -20,6 +20,14 @@ private func expect(_ condition: @autoclosure () -> Bool, file: StaticString = #
 struct CheckRunner {
     @MainActor
     static func main() async throws {
+        if CommandLine.arguments.count == 4, CommandLine.arguments[1] == "--api-fixture" {
+            let endpoint = try APIEndpoint(address: CommandLine.arguments[2], key: "fake-local-123", localOnly: true)
+            let models = try await endpoint.models()
+            precondition(models.count == 1 && models[0].features == ["tools"])
+            let fixture = try endpoint.install(model: models[0].id, under: URL(filePath: CommandLine.arguments[3]))
+            print(try fixture.validated()[0].home.path)
+            return
+        }
         if CommandLine.arguments.dropFirst().first == "--benchmark" {
             try await runBenchmark()
             return
@@ -74,6 +82,7 @@ struct CheckRunner {
         await restart.rejectsAChangedAccountBinding()
         try await checkOnlookAgents()
         try await checkCodexStatus()
+        try checkAPIProvider()
         print("18 catalog/restart checks and both live-status check suites passed")
     }
 
