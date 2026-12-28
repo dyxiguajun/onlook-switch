@@ -20,11 +20,12 @@ for size in 16 32 128 256 512; do
 done
 /usr/bin/iconutil -c icns "$icons" -o "$bundle/Contents/Resources/AppIcon.icns"
 install -m 755 "$bin_dir/OnlookSwitch" "$bundle/Contents/MacOS/OnlookSwitch"
+/usr/bin/strip -S -x "$bundle/Contents/MacOS/OnlookSwitch"
 install -m 644 LICENSE "$bundle/Contents/Resources/LICENSE"
 install -m 644 Sources/OnlookSwitchApp/Info.plist "$bundle/Contents/Info.plist"
 /usr/bin/codesign --force --sign - "$bundle"
 /usr/bin/codesign --verify --strict "$bundle"
-/usr/bin/ditto -c -k --keepParent "$bundle" "$staging/OnlookSwitch-macOS.zip"
+/usr/bin/ditto -c -k --norsrc --noextattr --keepParent "$bundle" "$staging/OnlookSwitch-macOS.zip"
 /usr/bin/ditto "$bundle" "$output/Onlook 账号切换.app"
 mv "$staging/OnlookSwitch-macOS.zip" "$output/OnlookSwitch-macOS.zip"
 /usr/bin/shasum -a 256 "$output/OnlookSwitch-macOS.zip"

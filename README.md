@@ -6,7 +6,9 @@
 
 [GitHub Releases](https://github.com/dyxiguajun/onlook-switch/releases/latest) · [旧版预览站](https://dev.dyxiguajun.dpdns.org/onlook-switch/)（私有预览，需要 Cloudflare Access）。当前安装包适用于 macOS 14 或更新版本的 Apple Silicon Mac。
 
-## API 供应商（0.5.0）
+安装任选一种：打开 DMG，把左侧应用拖到右侧 Applications；或双击 PKG，按提示安装到 `/Applications`（需要管理员权限）；也可使用 ZIP。应用采用临时签名，安装包未使用 Developer ID 签名、未公证，系统可能阻止打开。请先核对发布页 SHA256SUMS.txt。升级前请退出切换工具。
+
+## API 供应商
 
 1. 点右上角「API 供应商」。使用 Cockpit 时先启用本机原生服务，填入面板显示的真实根地址和池密钥；`http://127.0.0.1:55546/v1` 仅是示例。账户池、路由和限额由 Cockpit 负责，服务必须运行。选择「自定义供应商」则不需要 Cockpit，远端仅允许 HTTPS。
 2. 确认地址后再输入 API Key。「获取模型」调用根地址下的 `GET /models`，显示服务声明的能力；也可以直接填写模型 ID。不探测计费能力。需要 OpenAI Responses 的 `POST /responses`、SSE 和工具调用。仅 Chat Completions 或 Anthropic Messages 的服务要先通过兼容网关转换。没有协议伪装或自动降级。
@@ -33,13 +35,17 @@ Onlook 仍打开同一个应用数据目录，因此会重新载入已有项目�
 
 ## 构建和验证
 
-源码版本为 [0.5.0](Sources/OnlookSwitchApp/Info.plist)。在 macOS 14 或更新版本上使用 [Swift 6.0 或更新版本](Package.swift)，从仓库根目录运行：
+源码版本为 [0.5.1](Sources/OnlookSwitchApp/Info.plist)。在 macOS 14 或更新版本上使用 [Swift 6.0 或更新版本](Package.swift)，从仓库根目录运行：
 
 ```sh
 swift run OnlookSwitchChecks
 ./scripts/check-launch.sh
 swift run -c release OnlookSwitchChecks --benchmark
 ./scripts/package.sh
+# 同时制作并验证 DMG、PKG 与 ZIP（Python 依赖仅用于 Finder 布局）
+python3 -m venv .build/dmg-env
+.build/dmg-env/bin/pip install ds-store==1.3.2
+.build/dmg-env/bin/python scripts/installers.py
 ```
 
 安装了上述官方 CLI 的 Mac 还可单独运行 `swift run -c release OnlookSwitchChecks --check-bundled-codex`。该检查创建临时空目录并配置文件凭据存储，验证签名、目录握手和未登录响应。性能基线、测试口径与瓶颈见 [性能记录](PERFORMANCE.md)。
