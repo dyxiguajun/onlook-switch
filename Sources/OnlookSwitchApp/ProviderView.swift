@@ -5,7 +5,8 @@ struct ProviderView: View {
     @Environment(\.dismiss) private var dismiss
     @State private var saved: [APIProfile] = []
     @State private var local = true
-    @State private var address = "http://127.0.0.1:55546/v1"
+    private static let localAddress = "http://127.0.0.1:55546/v1"
+    @State private var address = Self.localAddress
     @State private var key = ""
     @State private var model = ""
     @State private var models: [APIEndpoint.Model] = []
@@ -77,7 +78,7 @@ struct ProviderView: View {
         }
         .padding(22).frame(width: 530).disabled(working).interactiveDismissDisabled(working)
         .onAppear { saved = APIProfile.saved() }
-        .onChange(of: local) { _, value in address = value ? "http://127.0.0.1:55546/v1" : ""; key = "" }
+        .onChange(of: local) { _, value in address = value ? Self.localAddress : ""; key = "" }
         .onChange(of: address) { _, _ in key = ""; model = ""; models = []; notice = "" }
         .onChange(of: key) { _, _ in models = []; notice = "" }
         .alert("切换并重开 Onlook？", isPresented: shown($confirm), presenting: confirm) { item in
@@ -105,6 +106,7 @@ struct ProviderView: View {
 
     private func discover() {
         working = true
+        models = []
         notice = ""
         Task {
             defer { working = false }

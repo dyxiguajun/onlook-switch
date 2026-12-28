@@ -16,6 +16,17 @@ func checkAPIProvider() throws {
     let saved = APIProfile.saved(in: root)
     precondition(saved.count == 1 && saved[0].id == instance.id)
     _ = try saved[0].validated()
+    let auth = instance.home.appending(path: "auth.json")
+    let original = try Data(contentsOf: auth)
+    for invalid in ["{}", "broken", #"{"OPENAI_API_KEY":""}"#, #"{"OPENAI_API_KEY":"synthetic","tokens":{}}"#] {
+        try Data(invalid.utf8).write(to: auth)
+        precondition((try? instance.validated()) == nil)
+    }
+    try original.write(to: auth)
+    _ = try instance.validated()
+    try FileManager.default.setAttributes([.posixPermissions: 0o644], ofItemAtPath: auth.path)
+    precondition((try? instance.validated()) == nil)
+    try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: auth.path)
     let config = instance.home.appending(path: "config.toml")
     let text = try String(contentsOf: config, encoding: .utf8)
     precondition(!text.contains("synthetic-secret"))
