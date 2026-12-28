@@ -22,6 +22,7 @@ private struct SwitcherView: View {
     @State private var refreshing = true
     @State private var refreshID = 0
     @State private var agents: OnlookAgents?
+    @State private var showProviders = false
     @State private var queryProfile: CodexProfile?
     @State private var progress: String?
     @State private var completion: String?
@@ -43,6 +44,9 @@ private struct SwitcherView: View {
                         .lineLimit(2).help(agents?.summary ?? "")
                 }
                 Spacer(minLength: 4)
+                Button { showProviders = true } label: {
+                    Label("API 供应商", systemImage: "network")
+                }.disabled(busy)
                 Button { refresh(clearMessage: true) } label: {
                     Label("刷新", systemImage: "arrow.clockwise")
                 }
@@ -68,7 +72,7 @@ private struct SwitcherView: View {
                             ProgressView("正在读取实例…").controlSize(.small)
                         } else {
                             ContentUnavailableView("没有可选实例", systemImage: "person.crop.circle.badge.plus",
-                                description: Text("在 Cockpit 的 Codex 多开管理中绑定账号，然后刷新。"))
+                                description: Text("可直接添加 API 供应商，或在 Cockpit 中绑定实例后刷新。"))
                         }
                     }.frame(maxWidth: .infinity, maxHeight: .infinity)
                 } else {
@@ -115,6 +119,11 @@ private struct SwitcherView: View {
         }
         .padding(20)
         .frame(minWidth: 500, minHeight: 460)
+        .sheet(isPresented: $showProviders) {
+            ProviderView { item in
+                start(item.profile, using: OnlookRestart(lifecycle: WorkspaceOnlook(), profiles: item.validated))
+            }
+        }
         .sheet(item: $queryProfile) { profile in
             CodexStatusView(profile: profile, catalog: catalog)
         }
@@ -131,10 +140,11 @@ private struct SwitcherView: View {
                 guard !Task.isCancelled, !busy else { return }
                 profiles = []
                 selection = nil
-                self.error = error.localizedDescription
+                self.error = completion == nil ? error.localizedDescription : nil
             }
             agents = nil
-            let observation = await OnlookAgents.observe(profiles: profiles)
+            let providers = await Task.detached { APIProfile.saved().map(\.profile) }.value
+            let observation = await OnlookAgents.observe(profiles: profiles + providers)
             guard !Task.isCancelled, !busy else { return }
             refreshing = false
             agents = observation
@@ -152,6 +162,11 @@ private struct SwitcherView: View {
 
     private func apply() {
         guard !busy, let profile = selected else { return }
+        start(profile, using: OnlookRestart(lifecycle: WorkspaceOnlook(), catalog: catalog))
+    }
+
+    private func start(_ profile: CodexProfile, using restart: OnlookRestart) {
+        guard !busy else { return }
         busy = true
         refreshing = false
         agents = nil
@@ -164,7 +179,6 @@ private struct SwitcherView: View {
                 progress = nil
             }
             do {
-                let restart = OnlookRestart(lifecycle: WorkspaceOnlook(), catalog: catalog)
                 _ = try await restart.apply(profile) { phase in
                     progress = phase == .quitting ? "正在等待 Onlook 退出…" : "正在打开 Onlook…"
                 }

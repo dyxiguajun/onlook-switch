@@ -81,6 +81,8 @@ if __name__ == '__main__':
         url = f'http://127.0.0.1:{server.server_port}/v1'
         env = dict(HOME=str(root), TMPDIR=str(root), PATH='/usr/bin:/bin', HTTPS_PROXY='http://127.0.0.1:1', NO_PROXY='127.0.0.1')
         env['CODEX_HOME'] = subprocess.check_output([checks, '--api-fixture', url, root], cwd=root, env=env, text=True, timeout=20).strip()
+        config = Path(env["CODEX_HOME"]) / "config.toml"
+        before = config.read_bytes()
         args = [cli, '--config', 'projects.' + json.dumps(str(root)) + '.trust_level="untrusted"',
                 '--config', 'features.default_mode_request_user_input=true', '--config', 'model_reasoning_summary=detailed',
                 'app-server', '--listen', 'stdio://']
@@ -93,3 +95,5 @@ if __name__ == '__main__':
                     child.wait(timeout=3)
                 except subprocess.TimeoutExpired:
                     child.kill()
+        assert config.read_bytes() == before, 'CLI rewrote configuration'
+        assert (config.parent / 'auth.json').stat().st_mode & 0o077 == 0

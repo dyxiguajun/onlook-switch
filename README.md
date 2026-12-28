@@ -1,10 +1,19 @@
 # Onlook 账号切换
 
-在 Mac 上为 Onlook 选择一个 Cockpit 已绑定的 Codex 实例。工具使用 macOS 的正常退出流程，并只在重开 Onlook 时给它指定所选实例的 `CODEX_HOME`。选择一个实例不会改写默认 Codex 账号或切换其他应用。
+在 Mac 上为 Onlook 选择 Cockpit 的 Codex 实例、本机 API 池或独立 Responses 供应商。工具使用 macOS 的正常退出流程，并只在重开 Onlook 时给它指定所选实例的 `CODEX_HOME`。选择一个实例不会改写默认 Codex 账号或切换其他应用。
 
 ## 下载
 
-[Mac 安装包](https://dev.dyxiguajun.dpdns.org/onlook-switch/)（私有预览，需要 Cloudflare Access）。当前安装包适用于 macOS 14 或更新版本的 Apple Silicon Mac。
+[GitHub Releases](https://github.com/dyxiguajun/onlook-switch/releases/latest) · [旧版预览站](https://dev.dyxiguajun.dpdns.org/onlook-switch/)（私有预览，需要 Cloudflare Access）。当前安装包适用于 macOS 14 或更新版本的 Apple Silicon Mac。
+
+## API 供应商（0.5.0）
+
+1. 点右上角「API 供应商」。使用 Cockpit 时先启用本机原生服务，填入面板显示的真实根地址和池密钥；`http://127.0.0.1:55546/v1` 仅是示例。账户池、路由和限额由 Cockpit 负责，服务必须运行。选择「自定义供应商」则不需要 Cockpit，远端仅允许 HTTPS。
+2. 确认地址后再输入 API Key。「获取模型」调用根地址下的 `GET /models`，显示服务声明的能力；也可以直接填写模型 ID。不探测计费能力。需要 OpenAI Responses 的 `POST /responses`、SSE 和工具调用。仅 Chat Completions 或 Anthropic Messages 的服务要先通过兼容网关转换。没有协议伪装或自动降级。
+3. 点「保存连接」，在上方选「使用」并确认重开。回到 Onlook 的 ChatGPT/Codex 项目，新建对话，检查模型后发送简短测试。旧项目可能记住旧模型，登录 shell 也可能覆盖 CODEX_HOME。一次保存对应一个独立目录和一个模型。返回普通账号时从主列表切换。不要在 API 专用目录中另行登录个人 ChatGPT 账号。
+4. 密钥按 Codex 文件认证格式**明文**保存于 `~/Library/Application Support/OnlookSwitch/Providers/<UUID>/auth.json`，目录 0700、文件 0600，未使用钥匙串。仅使用可信供应商和范围受限的 Key；同一用户下的程序可读取文件。模型、项目上下文和工具输出可能发送到该地址并计费。自定义服务没有通用订阅额度查询。停用请退出 Onlook，移除对应连接并清空废纸篓；需要时在服务端吊销密钥。
+
+验证：`swift build -c release && python3 scripts/check-provider.py` 使用 Onlook 2.2.5 在 Apple Silicon 上下载的签名 Codex 0.171.0、临时目录、模拟 Key 与本机测试端点。覆盖生成配置、API Key 识别、模型列表、含动态工具的线程及 SSE 回包。未在实际 Onlook 项目内操作，也未执行真实工具。Windows 暂无构建。
 
 ## 使用
 
@@ -24,7 +33,7 @@ Onlook 仍打开同一个应用数据目录，因此会重新载入已有项目�
 
 ## 构建和验证
 
-源码版本为 [0.4.0](Sources/OnlookSwitchApp/Info.plist)。在 macOS 14 或更新版本上使用 [Swift 6.0 或更新版本](Package.swift)，从仓库根目录运行：
+源码版本为 [0.5.0](Sources/OnlookSwitchApp/Info.plist)。在 macOS 14 或更新版本上使用 [Swift 6.0 或更新版本](Package.swift)，从仓库根目录运行：
 
 ```sh
 swift run OnlookSwitchChecks
