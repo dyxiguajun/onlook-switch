@@ -1,6 +1,27 @@
-# Onlook 账号切换
+<p align="center">
+  <img src="Artwork/AppIcon.png" width="84" alt="Onlook 账号切换图标">
+</p>
 
-在 Mac 上为 Onlook 选择 Cockpit 的 Codex 实例、本机 API 池或独立 Responses 供应商。工具使用 macOS 的正常退出流程，并只在重开 Onlook 时给它指定所选实例的 `CODEX_HOME`。选择一个实例不会改写默认 Codex 账号或切换其他应用。
+<h1 align="center">Onlook 账号切换</h1>
+
+<p align="center">在 Mac 上为 Onlook 单独选择 Codex 实例、本机 API 池或 Responses 供应商。</p>
+
+<p align="center">
+  <a href="Package.swift"><img src="https://img.shields.io/badge/Swift%206-BC4021?style=flat&amp;logo=swift&amp;logoColor=white" alt="Swift 6"></a>
+  <a href="Sources/OnlookSwitchApp/OnlookSwitchApp.swift"><img src="https://img.shields.io/badge/SwiftUI-265C97?style=flat&amp;logo=swift&amp;logoColor=white" alt="SwiftUI"></a>
+  <a href="Sources/OnlookSwitchCore/WorkspaceOnlook.swift"><img src="https://img.shields.io/badge/AppKit-34475D?style=flat&amp;logo=apple&amp;logoColor=white" alt="AppKit"></a>
+  <a href="Sources/OnlookSwitchApp/Info.plist"><img src="https://img.shields.io/badge/macOS-262B34?style=flat&amp;logo=apple&amp;logoColor=white" alt="macOS"></a>
+</p>
+
+<p align="center">
+  <a href="#下载">下载安装</a> ·
+  <a href="#api-供应商">配置供应商</a> ·
+  <a href="#使用">使用方法</a> ·
+  <a href="#构建和验证">构建和验证</a> ·
+  <a href="#技术栈与源码">技术栈与源码</a>
+</p>
+
+切换时，工具先请求 Onlook 正常退出，重开时才为 Onlook 指定所选实例的 `CODEX_HOME`。默认 Codex 账号和其他应用保持原样。
 
 ## 下载
 
@@ -32,6 +53,14 @@
 **查看 Onlook 后端。** 打开工具或点刷新，标题下会显示本机此刻可观测到的 Codex、Claude 或多个后端。若单个 Codex 后端持有可唯一匹配的实例状态数据库，列表会在对应行显示「Codex 后端目录」。多个项目、权限不足、进程退出或缺少文件证据时，目录可能显示未确认。后端进程也可能正在登录、验证或空闲。要看该目录当前的登录，请选中它并点查询；正在交互的项目及 Claude 登录仍以 Onlook 内显示为准。「上次启动」仅记录工具最近一次成功打开的实例。
 
 Onlook 仍打开同一个应用数据目录，因此会重新载入已有项目和画布。Onlook 管理的开发服务器会随 Onlook 退出，独立终端运行的进程可继续服务。旧聊天记录保存在 Onlook 中，跨不同 Codex 实例时模型可能会开始一个新会话。
+
+## 技术栈与源码
+
+| 功能 | 实现 |
+| --- | --- |
+| 窗口与选项 | [SwiftUI 窗口](Sources/OnlookSwitchApp/OnlookSwitchApp.swift) 展示实例，[供应商面板](Sources/OnlookSwitchApp/ProviderView.swift) 管理 API 选项。 |
+| 实例来源 | [实例目录](Sources/OnlookSwitchCore/InstanceCatalog.swift) 读取本机配置，[Cockpit 存储模块](Sources/OnlookSwitchCore/CockpitStore.swift) 读取额度缓存。 |
+| 退出与重开 | [重启流程](Sources/OnlookSwitchCore/OnlookRestart.swift) 协调应用退出与再次启动。 |
 
 ## 构建和验证
 
