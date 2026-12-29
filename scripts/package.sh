@@ -13,10 +13,13 @@ trap 'rm -rf "$staging"' EXIT HUP INT TERM
 bundle="$staging/Onlook 账号切换.app"
 icons="$staging/AppIcon.iconset"
 mkdir -p "$bundle/Contents/MacOS" "$bundle/Contents/Resources" "$icons"
+# The 32, 256 and 512 pixel rasters each appear twice in an iconset.
+for size in 16 32 64 128 256 512 1024; do
+    /usr/bin/sips -z "$size" "$size" Artwork/AppIcon.png --out "$staging/$size.png" >/dev/null
+done
 for size in 16 32 128 256 512; do
-    /usr/bin/sips -z "$size" "$size" Artwork/AppIcon.png --out "$icons/icon_${size}x${size}.png" >/dev/null
-    double=$((size * 2))
-    /usr/bin/sips -z "$double" "$double" Artwork/AppIcon.png --out "$icons/icon_${size}x${size}@2x.png" >/dev/null
+    cp "$staging/$size.png" "$icons/icon_${size}x${size}.png"
+    cp "$staging/$((size * 2)).png" "$icons/icon_${size}x${size}@2x.png"
 done
 /usr/bin/iconutil -c icns "$icons" -o "$bundle/Contents/Resources/AppIcon.icns"
 install -m 755 "$bin_dir/OnlookSwitch" "$bundle/Contents/MacOS/OnlookSwitch"

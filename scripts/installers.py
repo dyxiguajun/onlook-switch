@@ -20,7 +20,11 @@ def run(*args):
 
 
 def digest(path):
-    return hashlib.sha256(path.read_bytes()).hexdigest()
+    checksum = hashlib.sha256()
+    with path.open('rb') as stream:
+        for chunk in iter(lambda: stream.read(256 * 1024), b''):
+            checksum.update(chunk)
+    return checksum.hexdigest()
 
 
 def verify(app):
